@@ -105,3 +105,57 @@ def pulsed_fraction(profile):
     profile = np.asarray(profile, dtype=float)
     mx, mn = profile.max(), profile.min()
     return (mx - mn) / (mx + mn) if (mx + mn) > 0 else 0.0
+
+
+def harmonic_content(profile, n_harmonics=4):
+    """Relative amplitude |c_k|/|c_0| of the first Fourier harmonics of a pulse
+    profile sampled uniformly over one rotation (a common NICER shape metric)."""
+    p = np.asarray(profile, dtype=float)
+    c = np.fft.rfft(p)
+    c0 = np.abs(c[0]) / len(p)
+    return np.abs(c[1:n_harmonics + 1]) / len(p) / (c0 + 1e-12)
+
+
+def load_response_ogip(rmf_path, arf_path=None):
+    """
+    Load an OGIP instrument response (NICER ARF/RMF from HEASARC) so it can be
+    folded with ``fold_response``. Requires astropy.
+
+    Returns
+    -------
+    energies : (K,)         mid-point of each incident-energy bin [keV].
+    channels : (Nchan,)     channel index.
+    rmf      : (Nchan, K)   redistribution matrix (probability per channel).
+    arf      : (K,)         effective area per energy [cm^2] (1.0 if arf_path None).
+
+    Real NICER files: nixtiaveonaxis*.arf and nixtiref*.rmf on HEASARC/CALDB.
+    This routine only *parses* them; nothing here needs to change to run on the
+    genuine response.
+    """
+    from astropy.io import fits    # optional dependency; only needed for real data
+
+    with fits.open(rmf_path) as hdul:
+        # MATRIX / SPECRESP MATRIX extension (compressed variable-length rows).
+        ext = hdul["MATRIX"] if "MATRIX" in hdul else hdul["SPECRESP MATRIX"]
+        ebounds = hdul["EBOUNDS"].data
+        elo = ext.data["ENERG_LO"]
+        ehi = ext.data["ENERG_HI"]
+        energies = 0.5 * (elo + ehi)
+        n_chan = len(ebounds)
+        rmf = np.zeros((n_chan, len(energies)))
+        for k, row in enumerate(ext.data):
+            f_chan = np.atleast_1d(row["F_CHAN"])
+            n_ch = np.atleast_1d(row["N_CHAN"])
+            matrix = np.atleast_1d(row["MATRIX"])
+            pos = 0
+            for fc, nc in zip(f_chan, n_ch):
+                rmf[fc:fc + nc, k] = matrix[pos:pos + nc]
+                pos += nc
+        channels = np.arange(n_chan)
+
+    if arf_path is not None:
+        with fits.open(arf_path) as hdul:
+            arf = np.asarray(hdul["SPECRESP"].data["SPECRESP"], dtype=float)
+    else:
+        arf = np.ones_like(energies)
+    return energies, channels, rmf, arf

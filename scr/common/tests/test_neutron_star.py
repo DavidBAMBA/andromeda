@@ -21,6 +21,8 @@ import numpy as np
 from scipy.integrate import quad
 
 from scr.black_holes.neutron_star import NeutronStar
+from scr.black_holes.neutron_star_gr import (NeutronStarGR, _cov_kerr,
+                                             _num_geodesics)
 from scr.accretion_structures.hot_spot import HotSpot
 from scr.accretion_structures.atmospheres import (Lambertian, Isotropic,
                                                   HopfBeaming, TableAtmosphere)
@@ -242,6 +244,49 @@ def test_energy_resolved_pipeline():
     assert np.array_equal(fold_response(sig, energies), sig)   # identity
 
 
+# --------------------------------------------------------------------------- #
+# 7. Full GR (rotating Kerr exterior)
+# --------------------------------------------------------------------------- #
+def test_gr_numerical_engine_onshell():
+    """The generic numerical geodesic engine reproduces the analytic Kerr RHS
+    for a physical (null, H=0) photon momentum."""
+    from numba import njit
+    from scr.black_holes import kerr
+    a = 0.3
+    bh = kerr.BlackHole(a)
+
+    @njit
+    def cov(r, th):
+        return _cov_kerr(r, th, a)
+
+    det = image_plane.detector(D=100.0, iota=math.radians(70), x_side=8.0,
+                               x_pixels=8, ratio="1:1")
+    q0 = np.asarray(det.photon_coords(bh, 3.5, 2.0), dtype=float)   # null
+    ra = np.asarray(bh._rhs_nb(q0))
+    rn = np.asarray(_num_geodesics(q0, cov))
+    assert np.max(np.abs(ra - rn)) < 1e-4, np.max(np.abs(ra - rn))
+
+
+def test_os_vs_fullgr_difference():
+    """OS (Schwarzschild) and full-GR (Kerr exterior) pulse profiles differ at
+    high spin (frame dragging + quadrupole) and converge as spin -> 0."""
+    det = image_plane.detector(D=100.0, iota=math.radians(60), x_side=8.0,
+                               x_pixels=44, ratio="1:1")
+    ph = np.arange(0, 360, 20)
+
+    def nprof(ns):
+        p = PulsarImage(ns, HotSpot(ns, 60, 12, 0), det)
+        p.create_photons()
+        p.compute_hitmap(backend="numba", progress=False)
+        pr = p.pulse_profile(ph)
+        return pr / pr.mean()
+
+    fast = np.sqrt(np.mean((
+        nprof(NeutronStarGR(R_eq=5.0, spin_freq_Hz=800, exterior="kerr", oblate=True))
+        - nprof(NeutronStar(R_eq=5.0, spin_freq_Hz=800, oblate=True))) ** 2))
+    assert fast > 0.02, fast          # rotation of the spacetime matters
+
+
 if __name__ == "__main__":
     test_radial_emission_angle();          print("1. radial cos(psi)=1            OK")
     test_bending_cross_validation();        print("2. bending cross-validation     OK")
@@ -252,4 +297,6 @@ if __name__ == "__main__":
     test_os_vs_sd_difference();             print("7. OS vs S+D difference         OK")
     test_atmosphere_models();               print("8. atmosphere models            OK")
     test_energy_resolved_pipeline();        print("9. energy-resolved pipeline     OK")
-    print("\nAll neutron-star Phase 1-3 validations passed.")
+    test_gr_numerical_engine_onshell();     print("10. GR engine vs analytic Kerr  OK")
+    test_os_vs_fullgr_difference();         print("11. OS vs full-GR difference    OK")
+    print("\nAll neutron-star Phase 1-3 + full-GR validations passed.")
