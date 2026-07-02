@@ -174,3 +174,4 @@ cython_debug/
 
 # Local tooling
 .codex
+datos_nicer/

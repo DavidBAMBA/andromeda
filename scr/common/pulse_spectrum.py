@@ -159,3 +159,47 @@ def load_response_ogip(rmf_path, arf_path=None):
     else:
         arf = np.ones_like(energies)
     return energies, channels, rmf, arf
+
+
+def load_nicer_3c50(data_dir):
+    """
+    Load the real NICER 3C50 phase-folded data products for PSR J0437-4715
+    (Choudhury et al. 2024 reproduction package, Zenodo 13766753), stored as
+    X-PSI text files rather than OGIP FITS.
+
+    Parameters
+    ----------
+    data_dir : path to ``J0437_prodcuts/3C50``.
+
+    Returns
+    -------
+    dict with
+        counts    : (Nchan, Nphase)   observed phase-folded counts,
+        phases    : (Nphase,)         phase-bin centres in [0, 1),
+        chan_e    : (Nchan,)          channel mid-point energy [keV],
+        arf_e     : (Karf,)           ARF incident-energy mid-points [keV],
+        arf_area  : (Karf,)           effective area [cm^2].
+    Data channels run 30..299 -> 0.30-3.00 keV (NICER soft band).
+    """
+    import os
+
+    d = os.path.join(data_dir, "")
+    counts = np.loadtxt(d + "j0437_3c50_cl_evt_merged_phase_converted_to_counts.txt")
+    n_chan, n_phase = counts.shape
+    phases = (np.arange(n_phase) + 0.5) / n_phase
+
+    # channel -> energy (skip the 3-line unit header); data covers channels 30..
+    eb = np.loadtxt(d + "nicer-rmf6s-teamonly-array50_full_energy_bounds.txt",
+                    skiprows=3)
+    ch0 = int(round(eb[0, 0]))                       # first listed channel (0)
+    lo_ch = 30                                       # NICER 3C50 data start channel
+    emin = eb[:, 1]
+    emax = eb[:, 2]
+    chan_e = 0.5 * (emin + emax)[lo_ch - ch0: lo_ch - ch0 + n_chan]
+
+    arf = np.loadtxt(d + "nicer-consim135p-teamonly-array50_arf.txt", skiprows=3)
+    arf_e = 0.5 * (arf[:, 0] + arf[:, 1])
+    arf_area = arf[:, 2]
+
+    return dict(counts=counts, phases=phases, chan_e=chan_e,
+                arf_e=arf_e, arf_area=arf_area)
