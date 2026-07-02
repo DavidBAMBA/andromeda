@@ -22,7 +22,7 @@ from scipy.integrate import quad
 
 from scr.black_holes.neutron_star import NeutronStar
 from scr.black_holes.neutron_star_gr import (NeutronStarGR, _cov_kerr,
-                                             _num_geodesics)
+                                             _cov_ht, _num_geodesics)
 from scr.accretion_structures.hot_spot import HotSpot
 from scr.accretion_structures.atmospheres import (Lambertian, Isotropic,
                                                   HopfBeaming, TableAtmosphere)
@@ -287,6 +287,36 @@ def test_os_vs_fullgr_difference():
     assert fast > 0.02, fast          # rotation of the spacetime matters
 
 
+def test_hartle_thorne_reduction():
+    """The Hartle-Thorne metric reduces to Schwarzschild for J = Q = 0."""
+    for r, th in [(8.0, 1.1), (5.0, 0.6), (15.0, 2.2)]:
+        f = 1.0 - 2.0 / r
+        schw = np.array([-f, 1.0 / f, r * r, (r * math.sin(th)) ** 2, 0.0])
+        ht = np.array(_cov_ht(r, th, 0.0, 0.0))
+        assert np.max(np.abs(ht - schw)) < 1e-10
+
+
+def test_hartle_thorne_quadrupole_imprint():
+    """A neutron-star quadrupole (q_factor > 1) leaves a measurable imprint on
+    the pulse profile relative to the Kerr (q_factor = 1) exterior."""
+    det = image_plane.detector(D=100.0, iota=math.radians(60), x_side=8.0,
+                               x_pixels=40, ratio="1:1")
+    ph = np.arange(0, 360, 20)
+
+    def nprof(ns):
+        p = PulsarImage(ns, HotSpot(ns, 60, 12, 0), det)
+        p.create_photons()
+        p.compute_hitmap(backend="numba", progress=False)
+        pr = p.pulse_profile(ph)
+        return pr / pr.mean()
+
+    kerr = NeutronStarGR(R_eq=5.0, spin_freq_Hz=700, exterior="kerr", oblate=True)
+    ht = NeutronStarGR(R_eq=5.0, spin_freq_Hz=700, exterior="ht",
+                       q_factor=6.0, oblate=True)
+    d = np.sqrt(np.mean((nprof(ht) - nprof(kerr)) ** 2))
+    assert d > 0.005, d               # NS-specific quadrupole matters
+
+
 if __name__ == "__main__":
     test_radial_emission_angle();          print("1. radial cos(psi)=1            OK")
     test_bending_cross_validation();        print("2. bending cross-validation     OK")
@@ -299,4 +329,6 @@ if __name__ == "__main__":
     test_energy_resolved_pipeline();        print("9. energy-resolved pipeline     OK")
     test_gr_numerical_engine_onshell();     print("10. GR engine vs analytic Kerr  OK")
     test_os_vs_fullgr_difference();         print("11. OS vs full-GR difference    OK")
-    print("\nAll neutron-star Phase 1-3 + full-GR validations passed.")
+    test_hartle_thorne_reduction();         print("12. HT -> Schwarzschild         OK")
+    test_hartle_thorne_quadrupole_imprint();print("13. HT quadrupole imprint       OK")
+    print("\nAll neutron-star Phase 1-3 + full-GR (Kerr + Hartle-Thorne) passed.")
